@@ -1,0 +1,95 @@
+== submodules /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu
+== submodules: drivers/RamBlock has local changes, not updated
+== submodules: drivers/SoftwareAES has local changes, not updated
+== submodules: kits/XnuPrelink has local changes, not updated
+== fetch https://github.com/apple-oss-distributions/IOStorageFamily.git e45fbe30a787
++ git -C /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/feeds/IOStorageFamily-ad2e13e0 fetch -q --depth 1 origin e45fbe30a7879e0b16e26dddb78538f1b00e0bff
+== tree /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree
+== kernel: XNU
+== kernel: assembled 108 upstream/device XNU patches
+== kernel: bootstrap pass for the compile records
++ bash /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-xnu-4k-baseline.sh
+  "_native_ram_block_volume_seed", referenced from:
+      _load_init_program in kern_exec.o
+  "_native_ufs_boot_progress", referenced from:
+      _load_init_program in kern_exec.o
+  "_native_ufs_fill2", referenced from:
+      _IOFindBSDRoot in IOKitBSDInit.cpo
+  "_native_ufs_fill_ramdisk", referenced from:
+      _IOFindBSDRoot in IOKitBSDInit.cpo
+  "_native_ufs_fill_report", referenced from:
+      _handle_user_abort in sleh.o
+  "_native_ufs_md_init", referenced from:
+      _IOFindBSDRoot in IOKitBSDInit.cpo
+  "_native_ufs_md_read", referenced from:
+      _mdevstrategy in memdev.o
+  "_native_ufs_md_window_bytes", referenced from:
+      _IOFindBSDRoot in IOKitBSDInit.cpo
+      _IOFindBSDRoot in IOKitBSDInit.cpo
+      _IOFindBSDRoot in IOKitBSDInit.cpo
+  "_native_ufs_md_write", referenced from:
+      _mdevstrategy in memdev.o
+  "_nx769j_gpu_start", referenced from:
+      _load_init_program in kern_exec.o
+      _load_init_program in kern_exec.o
+ld: symbol(s) not found for architecture arm64
+clang++: error: linker command failed with exit code 1 (use -v to see invocation)
+make[3]: *** [/Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837//mach.development.bcm2837.unstripped.noctf] Error 1
+make[2]: *** [build_all] Error 2
+make[1]: *** [build_all_bootstrap_DEVELOPMENT^ARM64^BCM2837] Error 2
+make: *** [build] Error 2
+build-xnu-4k-baseline.sh: line 846: make -C .cache/xnu-work "${XNU_BUILD_TARGET:-build}" SDKROOT="${XNU_SDKROOT:-iphoneos}" ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=BCM2837 KERNEL_CONFIGS=DEVELOPMENT ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG="$XNU_ARCH_STRING" LARGE_MEMORY_DEFINE=-UARM_LARGE_MEMORY ARM64_LINK_ADDR=0xfffffff007004000 ARM64_PLKSEG_ADDR=0xfffffff004004000 DEPLOYMENT_TARGET_FLAGS="-miphoneos-version-min=$IOS_VERSION -DXNU_TARGET_OS_IOS" DEPLOYMENT_LINKER_FLAGS="-Wl,-ios_version_min,$IOS_VERSION" RC_DARWIN_KERNEL_VERSION="$XNU_DARWIN" RC_ProjectSourceVersion="$XNU_VERSION" BUILD_LTO=0 BOUND_CHECKS=0 BUILD_WERROR="${XNU_BUILD_WERROR:-0}" MAKEJOBS=-j"${JOBS:-4}" CFLAGS_EXTRA="$EXTRA_CFLAGS" "${EXTRA_MAKE_ARGS[@]}" ${XNU_HOST_MAKE_ARGS[@]+"${XNU_HOST_MAKE_ARGS[@]}"} OBJROOT="$ROOT/build/xnu/ios-obj" SYMROOT="$ROOT/build/xnu/ios-sym" DSTROOT="$ROOT/build/xnu/ios-dst" failed
+== kernel: prepare storage headers
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/prepare-storage-headers.py
+== kernel: archive-01-build-houji-hid
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-houji-hid.py
+== kernel: archive-02-build-arm-driver
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-arm-driver.py HoujiFramebuffer
+== kernel: archive-03-build-arm-driver
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-arm-driver.py NativeUfs
+== kernel: archive-04-build-corecrypto-14
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-corecrypto-14.py
+== kernel: archive-05-build-corecrypto-14
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-corecrypto-14.py --namespace
+== kernel: archive-06-build-arm-driver
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-arm-driver.py ArmDTPlatform
+== kernel: archive-07-build-arm-driver
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-arm-driver.py ArmCpu
+== kernel: archive-08-build-libpthread-kernel
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-libpthread-kernel.py
+== kernel: archive-09-build-arm-driver
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-arm-driver.py NativeAES
+== kernel: archive-10-build-native-aes-bindings
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-native-aes-bindings.py
+== kernel: archive-11-build-houji-gpu
++ python3 /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-houji-gpu.py
+2 out of 2 hunks failed--saving rejects to NativeAdrenoUserClient.cpp.rej
+Traceback (most recent call last):
+  File "/Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-houji-gpu.py", line 348, in <module>
+    main()
+    ~~~~^^
+  File "/Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-houji-gpu.py", line 303, in main
+    subprocess.run(['patch', '-p1', '--forward', '--quiet', '-d', str(adreno), '-i', str(patch)], check=True)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['patch', '-p1', '--forward', '--quiet', '-d', '/Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/build/houji-gpu/adreno740', '-i', '/Users/runner/work/houji-uefi-ci/houji-uefi-ci/device/patches/drivers/Adreno740/nx769j-submit-trace.patch']' returned non-zero exit status 1.
+unixnu: python3 failed (1); full log: /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/logs/archive-11-build-houji-gpu.log
+UniXNU kernel build exit status: 1
+=== first bootstrap compiler errors ===
+7693: 1413 |                                             "(kcdata_memcpy error: %d, length: %ld)\n",
+7699: 1418 |                                     "(os_reason_alloc_buffer error: %d, kcdata error: %d, length: %ld)\n",
+8410: 1519 |                 IOLog("IOPolledFilePollersSetup for corefile failed with error: 0x%x\n", err);
+195391: 1386 |                 NETEM_LOG(LOG_ERR, "| error: invalid scheduler model %d",
+195402: 1392 |                 NETEM_LOG(LOG_ERR, "| error: corruption_p %d > %d",
+195413: 1398 |                 NETEM_LOG(LOG_ERR, "| error: duplication_p %d > %d",
+195424: 1413 |                     "| error: latency %d too big (> 1 sec)",
+195435: 1420 |                     "| error: jitter %dms too big (latency %dms)",
+195446: 1420 |                     "| error: jitter %dms too big (latency %dms)",
+195457: 1438 |                     "| error: loss recovery %dms too big",
+195468: 1456 |                 NETEM_LOG(LOG_ERR, "| error: reordering %d > %d",
+195479: 1463 |                     "| error: output interval %dms too big",
+308115: 3406 |                             "(kcdata_memcpy error: %d, length: %ld)\n",
+308121: 3411 |                     "(os_reason_alloc_buffer error: %d, kcdata error: %d, length: %ld)\n",
+345637:clang++: error: linker command failed with exit code 1 (use -v to see invocation)

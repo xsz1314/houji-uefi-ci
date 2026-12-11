@@ -1,0 +1,3 @@
+clang: warning: using sysroot for 'MacOSX' but targeting 'iPhone' [-Wincompatible-sysroot]
+clang: warning: using sysroot for 'MacOSX' but targeting 'iPhone' [-Wincompatible-sysroot]
+built /Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/build/houji-hid/libHoujiHID.a

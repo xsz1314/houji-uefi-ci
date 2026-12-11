@@ -1,0 +1,12 @@
+2 out of 2 hunks failed--saving rejects to NativeAdrenoUserClient.cpp.rej
+Traceback (most recent call last):
+  File "/Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-houji-gpu.py", line 348, in <module>
+    main()
+    ~~~~^^
+  File "/Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/scripts/build-houji-gpu.py", line 303, in main
+    subprocess.run(['patch', '-p1', '--forward', '--quiet', '-d', str(adreno), '-i', str(patch)], check=True)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['patch', '-p1', '--forward', '--quiet', '-d', '/Users/runner/work/houji-uefi-ci/houji-uefi-ci/unixnu/out/houji/tree/build/houji-gpu/adreno740', '-i', '/Users/runner/work/houji-uefi-ci/houji-uefi-ci/device/patches/drivers/Adreno740/nx769j-submit-trace.patch']' returned non-zero exit status 1.
