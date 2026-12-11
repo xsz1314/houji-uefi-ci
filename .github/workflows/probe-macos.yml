@@ -1,0 +1,15 @@
+name: probe-macos
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Show version
+        run: sw_vers
