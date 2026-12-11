@@ -1,6 +1,6 @@
 name: houji merged root
 on:
-  workflow_dispatch: null
+  workflow_dispatch:
   push:
     branches:
     - kernel-cs-bypass
