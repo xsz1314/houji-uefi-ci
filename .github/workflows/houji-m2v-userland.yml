@@ -4,17 +4,64 @@ on:
     branches:
     - codex/houji-m2v-120hz
     paths-ignore:
-    - .github/workflows/data-seed-225g.yml
-    - scripts/make-data-seed-225g.py
-    - .github/workflows/merged-root.yml
-    - scripts/merged-root-*.py
+    - README.md
+    - LICENSE
+    - AGENTS.md
+    - proprietary-files.txt
+    - local.toml.example
+    - .gitignore
+    - docs/**
+    - board.toml
+    - configs/**
+    - vendor/**
+    - package-gpu/**
     - patches/xnu/**
+    - patches/drivers/**
+    - .github/workflows/data-seed-225g.yml
+    - .github/workflows/merged-root.yml
+    - .github/workflows/houji-kernel.yml
+    - scripts/make-data-seed-225g.py
+    - scripts/merged-root-*.py
+    - scripts/build-houji-*.py
+    - scripts/build-arm-driver.py
+    - scripts/fetch-ipsw-members.py
+    - scripts/package-houji-m2v-image.py
+    - scripts/verify-*.py
+    - scripts/fix-payload-crc.py
+    - scripts/make-houji-*.py
+    - scripts/embed-wifi-*.py
+    - uefi/**
+    - scripts/deploy-shngroot-userdata.py
+    - scripts/restore-hjsprs-data.py
+    - scripts/stage-houji-darwinboot.py
+    - scripts/repack-uefi-kernel.py
+    - scripts/patch-uefi-darwinboot.py
+    - scripts/package.sh
+    - scripts/houji-release.py
+    - scripts/download-houji-firmware.py
+    - scripts/extract-houji-firmware.py
+    - scripts/import-houji-uefi.py
+    - scripts/build-houji-uefi.py
+    - scripts/make-gpu-zap-assets.py
+    - .github/workflows/package.yml
   workflow_dispatch:
     inputs:
       xcode:
         description: Xcode version on the macos-26 runner
         required: true
         default: '26.6'
+  workflow_call:
+    inputs:
+      xcode:
+        description: Xcode version on the macos-26 runner
+        required: false
+        type: string
+        default: '26.6'
+      artifact_name:
+        description: Optional uploaded userland artifact name
+        required: false
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -1704,7 +1751,8 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: houji-m2v-userland-${{ github.run_number }}
+        name: ${{ inputs.artifact_name != '' && inputs.artifact_name || format('houji-m2v-userland-{0}', github.run_number) }}
+        retention-days: 7
         if-no-files-found: warn
         path: |
           unixnu/out/houji-m2v/**
