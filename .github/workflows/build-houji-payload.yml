@@ -1,0 +1,354 @@
+name: houji UEFI payload image (stage 2)
+
+# Every step maps to a real file in lonzzi/UniXNU-houji @ d4fb1472c86210303e36f311c07411dd486a753f:
+#   scripts/build-uefi.sh     positional contract: UEFI_ROOT UNIXNU_ROOT VENDOR_ROOT [DARWINBOOT_DIR]
+#                             internally calls scripts/check-uefi.py and scripts/stage-ram-payload.py
+#   scripts/check-uefi.py     hard gate: FD/GOP config, FDF include order, RAM variable emulation,
+#                             OEM provenance (HoujiVendorPkg/EnvDxeEnhanced + manifest.json sha256)
+#   scripts/pack-uefi.py      Android header v4 image + gzip/BootShim/FD/DTB round-trip verification
+#   uefi/Platforms, /Resources  overlay copied onto a Mu-Silicium tree (NOT a full tree)
+#   uefi/patches/bootshim.patch, /mu-basecore-low-allocation.patch
+#
+# Corrections applied after checking the upstream trees (2026-12-11):
+#   * Mu-Silicium lives at Project-Silicium/Mu-Silicium; UniXNU/Mu-Silicium is 404.
+#   * The pinned Mu-Silicium commit 42fe5637 only resolves after submodules are initialised.
+#   * EDK II BaseTools must be compiled once (make -C Mu_Basecore/BaseTools) before `build` exists.
+#   * This workflow runs from the fork's default branch but checks out the pinned device commit,
+#     so the fork does not have to rewrite its default branch to d4fb147.
+#   * A device DTB is ~99 KiB gzipped (~132 KiB base64), over GitHub's 48 KB per-secret limit,
+#     so it is supplied as three gzip/base64 chunks and reassembled here.
+#
+# Stage 2 (optional): when kernel_run_id is set, a 64 MiB HOUJIESP FAT32 RAM
+# payload is assembled from a pinned CI kernel artifact plus two secrets and
+# embedded after the firmware inside the compressed ARM64 Image:
+#   * tools/make-houji-payload.py  is checked out from this fork's default branch
+#                                  (path ci-tools) and calls the unmodified
+#                                  scripts/stage-ram-payload.py contract:
+#                                  kernel.macho + houji.adt + DarwinBoot.efi +
+#                                  EFI/UniXNU/unixnu.toml, sha256/crc32 record.
+#   * HOUJI_ADT_B64 / HOUJI_DARWINBOOT_GZ_B64  are pinned by --kernel-sha256,
+#                                  adt_sha256 and darwinboot_sha256 inputs.
+#   * pack-uefi.py --ramdisk --payload-in-image keeps the payload inside the
+#     gzip'd kernel Image, so the Android header carries no ramdisk field.
+#
+# This workflow never flashes, never erases, and never invokes fastboot.
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_ref:
+        description: Commit of lonzzi/UniXNU-houji to build
+        required: true
+        default: "d4fb1472c86210303e36f311c07411dd486a753f"
+      mu_silicium_repo:
+        description: Mu-Silicium tree to overlay (needs Mu_Basecore, Silicon/Silicium, Platforms)
+        required: true
+        default: https://github.com/Project-Silicium/Mu-Silicium
+      mu_silicium_ref:
+        description: Mu-Silicium commit/tag (port README names 42fe5637)
+        required: true
+        default: "42fe5637"
+      unixnu_repo:
+        description: UniXNU source root (contributes package/ to PACKAGES_PATH)
+        required: true
+        default: https://github.com/UniXNU/UniXNU
+      unixnu_ref:
+        description: UniXNU commit/tag
+        required: true
+        default: main
+      with_darwinboot:
+        description: "1 = pass <unixnu>/drivers/DarwinBoot as 4th arg (sets WITH_DARWINBOOT=1)"
+        required: false
+        default: "0"
+      kernel_run_id:
+        description: "Run id in THIS repo whose artifact carries kernel.macho; empty = stage-1 firmware only"
+        required: false
+        default: ""
+      kernel_sha256:
+        description: Pinned SHA-256 of that artifact's kernel.macho
+        required: false
+        default: "0f8fd174f7be8c9742e2f1239ea0ab8d1f95ea94cbe9a4e7d31e246dbfc4d54c"
+      adt_sha256:
+        description: Pinned SHA-256 of houji.adt supplied in secret HOUJI_ADT_B64
+        required: false
+        default: "7bab402bf218cc320354aedeea217611929dc3d911fe6aaf5abd5632882742d5"
+      darwinboot_sha256:
+        description: Pinned SHA-256 of DarwinBoot.efi supplied in secret HOUJI_DARWINBOOT_GZ_B64
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  # actions/download-artifact needs to read the pinned kernel run's artifact.
+  actions: read
+
+env:
+  # build-uefi.sh accepts 0 or 1 only and rejects anything else with exit 2.
+  HOUJI_HIGH_RAM: "0"
+  HOUJI_ROOT_RAM: "0"
+  HOUJI_RAM_PROBE: "0"
+  HOUJI_STORAGE_PROBE: "0"
+  HOUJI_CLOCK_MMIO: "0"
+  HOUJI_UFS_MMIO: "0"
+
+jobs:
+  build:
+    # EDK2 CLANGPDB plus the pinned BaseTools PosixLike wrappers: AArch64 Linux only.
+    runs-on: ubuntu-24.04-arm
+    # Dispatch inputs are routed through env, never interpolated straight into a shell,
+    # so a value containing $(...) cannot be expanded as a command.
+    env:
+      DEVICE_REF: ${{ inputs.device_ref }}
+      MU_REPO: ${{ inputs.mu_silicium_repo }}
+      MU_REF: ${{ inputs.mu_silicium_ref }}
+      UNIXNU_REPO: ${{ inputs.unixnu_repo }}
+      UNIXNU_REF: ${{ inputs.unixnu_ref }}
+      WITH_DARWINBOOT: ${{ inputs.with_darwinboot }}
+    steps:
+      - name: Checkout port tree
+        uses: actions/checkout@v4
+        with:
+          repository: xsz1314/UniXNU-houji
+          ref: ${{ inputs.device_ref }}
+
+      - name: Checkout CI tools from this fork's default branch
+        if: ${{ inputs.kernel_run_id != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: xsz1314/UniXNU-houji
+          ref: main
+          path: ci-tools
+
+      - name: Preflight - required secrets
+        env:
+          VENDOR: ${{ secrets.HOUJI_VENDOR_PKG_B64 }}
+          DTB1: ${{ secrets.HOUJI_DTB_GZ_B64_1 }}
+          DTB2: ${{ secrets.HOUJI_DTB_GZ_B64_2 }}
+          DTB3: ${{ secrets.HOUJI_DTB_GZ_B64_3 }}
+        run: |
+          rc=0
+          if [ -z "${VENDOR}" ]; then
+            echo "::error title=Missing HOUJI_VENDOR_PKG_B64::check-uefi.py requires VENDOR_ROOT/HoujiVendorPkg/EnvDxeEnhanced/EnvDxeEnhanced.efi (AArch64 PE) and VENDOR_ROOT/manifest.json whose 'EnvDxeEnhanced' entry has inputs[0].sha256 equal to that PE. Extract it from your own device's uefi partition read-only backup."
+            rc=1
+          fi
+          if [ -z "${DTB1}" ] || [ -z "${DTB2}" ] || [ -z "${DTB3}" ]; then
+            echo "::error title=Missing HOUJI_DTB_GZ_B64_*::pack-uefi.py needs a DTB captured from YOUR device. It is supplied gzip+base64 in three chunks (HOUJI_DTB_GZ_B64_1..3) because GitHub caps a single secret at 48 KB."
+            rc=1
+          fi
+          [ "$rc" -eq 0 ] || exit 1
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential uuid-dev acpica-tools git curl jq zip unzip \
+            clang lld llvm bison flex libssl-dev pkg-config python3 \
+            mtools device-tree-compiler
+
+      - name: Preflight - payload inputs
+        if: ${{ inputs.kernel_run_id != '' }}
+        env:
+          ADT: ${{ secrets.HOUJI_ADT_B64 }}
+          DARWINBOOT: ${{ secrets.HOUJI_DARWINBOOT_GZ_B64 }}
+          DARWINBOOT_SHA: ${{ inputs.darwinboot_sha256 }}
+        run: |
+          rc=0
+          if [ -z "${ADT}" ]; then
+            echo "::error title=Missing HOUJI_ADT_B64::The payload needs the exact houji.adt handed to the kernel; it is supplied base64 in HOUJI_ADT_B64 and pinned by adt_sha256."
+            rc=1
+          fi
+          if [ -z "${DARWINBOOT}" ] || [ -z "${DARWINBOOT_SHA}" ]; then
+            echo "::error title=Missing DarwinBoot::The payload needs the DarwinBoot.efi built from the same UniXNU revision as the kernel; supply it gzip+base64 in HOUJI_DARWINBOOT_GZ_B64 and pin darwinboot_sha256."
+            rc=1
+          fi
+          [ "$rc" -eq 0 ] || exit 1
+
+      - name: Download kernel artifact from pinned run
+        if: ${{ inputs.kernel_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          path: out/kernel-artifact
+          run-id: ${{ inputs.kernel_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Restore kernel, ADT and DarwinBoot (pinned hashes)
+        if: ${{ inputs.kernel_run_id != '' }}
+        env:
+          RUN_ID: ${{ inputs.kernel_run_id }}
+          KERNEL_SHA: ${{ inputs.kernel_sha256 }}
+          ADT_SHA: ${{ inputs.adt_sha256 }}
+          DARWINBOOT_SHA: ${{ inputs.darwinboot_sha256 }}
+          ADT_B64: ${{ secrets.HOUJI_ADT_B64 }}
+          DARWINBOOT_GZ_B64: ${{ secrets.HOUJI_DARWINBOOT_GZ_B64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/payload-inputs
+          kernel=$(find out/kernel-artifact -name kernel.macho -type f -print -quit)
+          test -n "$kernel" || { echo "::error::kernel.macho is missing from run ${RUN_ID}"; find out/kernel-artifact -maxdepth 4 -type f | head -20; exit 1; }
+          got=$(sha256sum "$kernel" | cut -d' ' -f1)
+          test "$got" = "${KERNEL_SHA,,}" || { echo "::error::kernel.macho sha256 $got != pinned ${KERNEL_SHA,,}"; exit 1; }
+          cp "$kernel" out/payload-inputs/kernel.macho
+          printf '%s' "${ADT_B64}" | base64 -d > out/payload-inputs/houji.adt
+          got=$(sha256sum out/payload-inputs/houji.adt | cut -d' ' -f1)
+          test "$got" = "${ADT_SHA,,}" || { echo "::error::houji.adt sha256 $got != pinned ${ADT_SHA,,}"; exit 1; }
+          printf '%s' "${DARWINBOOT_GZ_B64}" | base64 -d | gunzip > out/payload-inputs/DarwinBoot.efi
+          got=$(sha256sum out/payload-inputs/DarwinBoot.efi | cut -d' ' -f1)
+          test "$got" = "${DARWINBOOT_SHA,,}" || { echo "::error::DarwinBoot.efi sha256 $got != pinned ${DARWINBOOT_SHA,,}"; exit 1; }
+          ls -l out/payload-inputs
+
+      - name: Assemble XNU RAM payload (64 MiB HOUJIESP FAT32)
+        if: ${{ inputs.kernel_run_id != '' }}
+        env:
+          KERNEL_SHA: ${{ inputs.kernel_sha256 }}
+        run: |
+          test -f ci-tools/tools/make-houji-payload.py \
+            || { echo "::error::ci-tools/tools/make-houji-payload.py missing (default branch lacks the tool)"; exit 1; }
+          python3 ci-tools/tools/make-houji-payload.py \
+            --inputs out/payload-inputs \
+            --output out/PAYLOAD.img \
+            --kernel-sha256 "${KERNEL_SHA,,}"
+
+      - name: Fetch Mu-Silicium
+        run: |
+          git clone --filter=blob:none "${MU_REPO}" mu
+          git -C mu checkout "${MU_REF}"
+          git -C mu rev-parse HEAD | tee mu-silicium.rev
+          # Mu_Basecore, Silicon/* and BootShim are submodules; without them `build` fails.
+          git -C mu submodule update --init --recursive --jobs 4
+          for d in Mu_Basecore Silicon/Silicium Silicon/Qualcomm Platforms; do
+            test -d "mu/$d" || { echo "::error::Mu-Silicium checkout is missing $d"; exit 1; }
+          done
+
+      - name: Fetch UniXNU source root
+        run: |
+          git clone --filter=blob:none "${UNIXNU_REPO}" unixnu
+          git -C unixnu checkout "${UNIXNU_REF}"
+          test -d unixnu/package/UniXNUPkg \
+            || { echo "::error::UniXNU checkout has no package/UniXNUPkg directory"; exit 1; }
+          # WITH_DARWINBOOT=1 needs the DarwinBoot driver source submodule.
+          git -C unixnu submodule update --init drivers/DarwinBoot
+
+      - name: Build EDK II BaseTools
+        run: |
+          base="mu/Mu_Basecore/BaseTools"
+          test -d "$base" || { echo "::error::$base missing (submodules not initialised?)"; exit 1; }
+          if [ ! -x "$base/Source/C/bin/GenFv" ]; then
+            make -C "$base" -j"$(nproc)"
+          fi
+          test -x "$base/Source/C/bin/GenFv" \
+            || { echo "::error::BaseTools C tools were not built"; exit 1; }
+
+      - name: Restore OEM vendor package
+        env:
+          VENDOR: ${{ secrets.HOUJI_VENDOR_PKG_B64 }}
+        run: |
+          mkdir -p vendor
+          printf '%s' "${VENDOR}" | base64 -d > /tmp/vendor.tgz
+          tar -xzf /tmp/vendor.tgz -C vendor
+          rm -f /tmp/vendor.tgz
+          test -f vendor/HoujiVendorPkg/EnvDxeEnhanced/EnvDxeEnhanced.efi \
+            || { echo "::error::vendor package lacks HoujiVendorPkg/EnvDxeEnhanced/EnvDxeEnhanced.efi"; exit 1; }
+          test -f vendor/manifest.json \
+            || { echo "::error::vendor package lacks manifest.json"; exit 1; }
+
+      - name: Restore device-captured DTB (gzip, three secret chunks)
+        env:
+          DTB1: ${{ secrets.HOUJI_DTB_GZ_B64_1 }}
+          DTB2: ${{ secrets.HOUJI_DTB_GZ_B64_2 }}
+          DTB3: ${{ secrets.HOUJI_DTB_GZ_B64_3 }}
+        run: |
+          mkdir -p out
+          printf '%s' "${DTB1}${DTB2}${DTB3}" | base64 -d | gunzip > out/houji.dtb
+          python3 - <<'PY'
+          import hashlib, struct, sys
+          raw = open('out/houji.dtb', 'rb').read()
+          if raw[:4] != b'\xd0\x0d\xfe\xed':
+              sys.exit('::error::DTB magic mismatch')
+          if struct.unpack_from('>I', raw, 4)[0] != len(raw):
+              sys.exit('::error::DTB total-size field mismatch')
+          print(f'DTB ok: {len(raw)} bytes sha256={hashlib.sha256(raw).hexdigest()}')
+          PY
+
+      - name: Overlay houji board files onto Mu-Silicium
+        run: |
+          # uefi/ is an overlay: Platforms/ (Xiaomi/houjiPkg) and Resources/ (Configs/houji.toml).
+          cp -a uefi/Platforms/. mu/Platforms/
+          cp -a uefi/Resources/. mu/Resources/
+          test -f mu/Platforms/Xiaomi/houjiPkg/houji.dsc \
+            || { echo "::error::overlay did not place Platforms/Xiaomi/houjiPkg/houji.dsc"; exit 1; }
+          test -f mu/Resources/Configs/houji.toml \
+            || { echo "::error::overlay did not place Resources/Configs/houji.toml"; exit 1; }
+          # BaseTools / BootShim / MdeModulePkg text patches the overlay ships instead of a full tree.
+          # bootshim.patch targets BootShim/ at the Mu-Silicium root; mu-basecore-low-allocation.patch
+          # targets MdeModulePkg/ which lives inside the Mu_Basecore submodule, so each patch is
+          # applied in its own git tree.  Absolute paths: `git -C` resolves relative paths inside.
+          git -C mu apply --check "$PWD/uefi/patches/bootshim.patch"
+          git -C mu apply "$PWD/uefi/patches/bootshim.patch"
+          git -C mu/Mu_Basecore apply --check "$PWD/uefi/patches/mu-basecore-low-allocation.patch"
+          git -C mu/Mu_Basecore apply "$PWD/uefi/patches/mu-basecore-low-allocation.patch"
+
+      - name: Build BootShim
+        run: |
+          objcopy=$(command -v llvm-objcopy || command -v llvm-objcopy-18 || true)
+          test -n "$objcopy" || { echo "::error::llvm-objcopy missing (install llvm)"; exit 1; }
+          make -C mu/BootShim CC=clang CFLAGS="--target=aarch64-linux-gnu" \
+            OBJCOPY="$objcopy" FD_BASE=0xA7100000 FD_SIZE=0x300000 REQUIRES_KERNEL_HEADER=1
+          test -f mu/BootShim/BootShim.bin \
+            || { echo "::error::BootShim.bin was not produced"; ls -l mu/BootShim; exit 1; }
+          ls -l mu/BootShim/BootShim.bin
+
+      - name: Build firmware
+        run: |
+          # A payload build binds HoujiRamDiskDxe to out/PAYLOAD.img through
+          # scripts/stage-ram-payload.py and enables WITH_PAYLOAD in the DSC.
+          # DarwinBoot itself travels inside the payload, so the FV stays stage-1.
+          if [ -f out/PAYLOAD.img ]; then
+            HOUJI_RAM_PAYLOAD="$PWD/out/PAYLOAD.img" \
+              bash scripts/build-uefi.sh "$PWD/mu" "$PWD/unixnu" "$PWD/vendor"
+          elif [ "${WITH_DARWINBOOT}" = "1" ]; then
+            bash scripts/build-uefi.sh "$PWD/mu" "$PWD/unixnu" "$PWD/vendor" "$PWD/unixnu/drivers/DarwinBoot"
+          else
+            bash scripts/build-uefi.sh "$PWD/mu" "$PWD/unixnu" "$PWD/vendor"
+          fi
+
+      - name: Locate build outputs
+        run: |
+          test -f mu/Build/houjiPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd \
+            || { echo "::error::missing FV/SILICIUM_UEFI.fd"; find mu/Build -maxdepth 4 -name '*.fd' 2>/dev/null; exit 1; }
+          test -f mu/BootShim/BootShim.bin \
+            || { echo "::error::missing BootShim/BootShim.bin"; exit 1; }
+          ls -l mu/Build/houjiPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd mu/BootShim/BootShim.bin
+
+      - name: Pack RAM boot image (Android header v4)
+        run: |
+          # pack-uefi.py shells out to <uefi>/Resources/Scripts/mkbootimg.py; fail with a clear
+          # message instead of a traceback if the overlay/Mu tree does not provide it.
+          test -f mu/Resources/Scripts/mkbootimg.py \
+            || { echo "::error::mu/Resources/Scripts/mkbootimg.py is missing (comes from Mu-Silicium, not the overlay)"; exit 1; }
+          args=()
+          if [ -f out/PAYLOAD.img ]; then
+            args+=(--ramdisk "$PWD/out/PAYLOAD.img" --payload-in-image)
+          fi
+          python3 scripts/pack-uefi.py \
+            --uefi "$PWD/mu" \
+            --dtb out/houji.dtb \
+            --output out/boot-houji-uefi.img \
+            "${args[@]}"
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: houji-uefi
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            out/boot-houji-uefi.img
+            out/boot-houji-uefi.json
+            out/PAYLOAD.img
+            out/PAYLOAD.json
+            out/houji.dtb
+            mu/Build/houjiPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+            mu/BootShim/BootShim.bin
+            mu/Build/houjiPkg/DEBUG_CLANGPDB/AARCH64/DarwinBootPkg/Driver/DarwinBoot/OUTPUT/DarwinBoot.efi
+            mu/Build/houjiPkg/DEBUG_CLANGPDB/AARCH64/DarwinBoot.efi
+            mu-silicium.rev
