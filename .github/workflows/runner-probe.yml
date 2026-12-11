@@ -1,0 +1,24 @@
+name: runner probe
+on:
+  workflow_dispatch:
+jobs:
+  ubuntu-arm:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: uname -a
+  mac26:
+    runs-on: macos-26
+    steps:
+      - run: uname -a; xcodebuild -version || true
+  mac15:
+    runs-on: macos-15
+    steps:
+      - run: uname -a; xcodebuild -version || true
+  mac15intel:
+    runs-on: macos-15-intel
+    steps:
+      - run: uname -a; xcodebuild -version || true
+  mac26intel:
+    runs-on: macos-26-intel
+    steps:
+      - run: uname -a; xcodebuild -version || true
