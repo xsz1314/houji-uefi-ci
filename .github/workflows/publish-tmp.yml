@@ -1,0 +1,39 @@
+name: publish temp artifact release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id of the images-16 artifact to publish
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the images-16 artifact from the source run
+        uses: actions/download-artifact@v4
+        with:
+          name: images-16
+          run-id: ${{ inputs.run_id }}
+          path: dl
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Zip and publish a temporary release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          cd dl
+          zip -qr ../images.zip .
+          cd ..
+          gh release create "tmp-${{ inputs.run_id }}" images.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "temporary transfer ${{ inputs.run_id }}" \
+            --notes "temporary transfer asset, delete after download" || true
+          gh release upload "tmp-${{ inputs.run_id }}" images.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "tmp-${{ inputs.run_id }}" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].url'
