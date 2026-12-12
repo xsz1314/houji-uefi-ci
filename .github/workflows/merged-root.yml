@@ -1,355 +1,54 @@
-name: houji merged root
+name: houji merged root (iOS 16.7.16 20H392)
 on:
   workflow_dispatch:
-  push:
-    branches:
-    - kernel-cs-bypass
-    - codex/houji-m2v-120hz
-    paths:
-    - .github/workflows/merged-root.yml
-    - scripts/merged-root-*.py
+    inputs:
+      ipsw_url:
+        description: Official Apple 20H392 Restore IPSW URL
+        required: false
+        default: https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/1158E502-D76D-4226-AA06-ED5E30CD1111/iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw
 permissions:
-  contents: write
+  contents: read
 jobs:
   merge:
     runs-on: macos-15
+    timeout-minutes: 180
     steps:
     - uses: actions/checkout@v4
       with:
         repository: Kizashi3/UniXNU-houji
         ref: codex/houji-m2v-120hz
-    - uses: actions/checkout@v4
-      with:
-        repository: UniXNU/UniXNU
-        ref: fb2bb310564ce66779e472a021881cf7c5764919
-        path: upstream
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-    - name: Fetch OS and SystemOS components
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        set -e
-        SRC="$RUNNER_TEMP/system-source"
-        mkdir -p "$SRC/ipsw/20H392"
-        STAGE="$RUNNER_TEMP/fwstage"; rm -rf "$STAGE"; mkdir -p "$STAGE"
-        gh release download fw-cache-20H392 --repo "$GITHUB_REPOSITORY" --dir "$STAGE"
-        python3 scripts/merged-root-fwcache.py unpack "$STAGE" "$SRC"
-        rm -rf "$STAGE"
-        python3 scripts/merged-root-prep.py "$SRC" "$RUNNER_TEMP/dmgs.txt"
-        python3 - "$SRC/ipsw/20H392/087-86715-047.dmg" "$RUNNER_TEMP/dmgs.txt" <<'PY'
-        import hashlib, io, re, struct, subprocess, sys, zipfile, zlib
-        from pathlib import Path
-        dst = Path(sys.argv[1])
-        dmgs_txt = Path(sys.argv[2])
-        EXP_SZ = 10485760
-        EXP_SHA = "391f2df322c3172b021b2874f6da5c3e78b70b3df8f502e1a4af2b1d715c4608"
-        URL = (
-            "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/"
-            "1158E502-D76D-4226-AA06-ED5E30CD1111/"
-            "iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw"
-        )
-        def curl_range(start: int, end: int) -> bytes:
-            return subprocess.check_output([
-                "curl", "-fsSL", "--retry", "5", "--retry-all-errors",
-                "-r", f"{start}-{end}", URL,
-            ])
-        hdrs = subprocess.check_output(["curl", "-fsSLI", "--retry", "5", "--retry-all-errors", URL], text=True)
-        total = [int(m.group(1)) for m in re.finditer(r"(?im)^content-length:\s*(\d+)", hdrs)][-1]
-        class CurlRangeFile(io.RawIOBase):
-            def __init__(self, sz): self.sz, self.pos = sz, 0
-            def readable(self): return True
-            def seekable(self): return True
-            def seek(self, off, wh=io.SEEK_SET):
-                self.pos = off if wh == io.SEEK_SET else (self.pos + off if wh == io.SEEK_CUR else self.sz + off)
-                return self.pos
-            def tell(self): return self.pos
-            def readinto(self, b):
-                if self.pos >= self.sz: return 0
-                n = min(len(b), self.sz - self.pos)
-                ch = curl_range(self.pos, self.pos + n - 1)
-                b[:len(ch)] = ch; self.pos += len(ch); return len(ch)
-        with zipfile.ZipFile(io.BufferedReader(CurlRangeFile(total), buffer_size=131072)) as zf:
-            info = zf.getinfo("087-86715-047.dmg")
-            lh = curl_range(info.header_offset, info.header_offset + 29)
-            assert lh[:4] == b"PK\x03\x04"
-            fn_len, ex_len = struct.unpack_from("<HH", lh, 26)
-            data_off = info.header_offset + 30 + fn_len + ex_len
-            comp = curl_range(data_off, data_off + info.compress_size - 1)
-            raw = comp if info.compress_type == zipfile.ZIP_STORED else zlib.decompress(comp, -15)
-        got_sha = hashlib.sha256(raw).hexdigest()
-        assert len(raw) == EXP_SZ and got_sha == EXP_SHA, f"AppOS mismatch len={len(raw)} sha={got_sha}"
-        dst.write_bytes(raw)
-        with dmgs_txt.open("a") as f:
-            f.write(f"{dst}\n")
-        print(f"Verified AppOS dmg: {dst} ({len(raw)} B sha256={got_sha})")
-        PY
+    - name: Stream OS, SystemOS, and AppOS DMGs directly from Apple CDN
+      run: "set -euo pipefail\nSRC=\"$RUNNER_TEMP/system-source/ipsw/20H392\"\nmkdir -p \"$SRC\"\nURL=\"${{ inputs.ipsw_url }}\"\npython3 scripts/fetch-ipsw-members.py \\\n  --url \"$URL\" \\\n  --out-dir \"$SRC\" \\\n  --member \"087-86698-044.dmg\" \\\n  --member \"087-86593-047.dmg\" \\\n  --member \"087-86715-047.dmg=391f2df322c3172b021b2874f6da5c3e78b70b3df8f502e1a4af2b1d715c4608\"\nprintf '%s\\n%s\\n%s\\n' \\\n  \"$SRC/087-86698-044.dmg\" \\\n  \"$SRC/087-86593-047.dmg\" \\\n  \"$SRC/087-86715-047.dmg\" > \"$RUNNER_TEMP/dmgs.txt\"\n"
     - name: Merge into a writable root volume
-      run: |
-        set -eux
-        exec > >(tee /tmp/merge_step.log) 2>&1
-        OS_DMG=$(sed -n 1p "$RUNNER_TEMP/dmgs.txt")
-        SYS_DMG=$(sed -n 2p "$RUNNER_TEMP/dmgs.txt")
-        APP_DMG=$(sed -n 3p "$RUNNER_TEMP/dmgs.txt")
-        hdiutil attach -readonly -nobrowse "$OS_DMG" | tee /tmp/att_os.txt
-        OSMNT=$(awk 'NF>=3 {print $NF}' /tmp/att_os.txt | tail -1)
-        hdiutil attach -readonly -nobrowse "$SYS_DMG" | tee /tmp/att_sys.txt
-        SYSMNT=$(awk 'NF>=3 {print $NF}' /tmp/att_sys.txt | tail -1)
-        APPMNT=/tmp/app_os_mnt
-        rm -rf "$APPMNT"; mkdir -p "$APPMNT"
-        if ! hdiutil attach -readonly -nobrowse -owners on -mountpoint "$APPMNT" "$APP_DMG" > /tmp/att_app.txt; then
-          if ! hdiutil attach -readonly -nobrowse -owners on -imagekey diskimage-class=CRawDiskImage -mountpoint "$APPMNT" "$APP_DMG" > /tmp/att_app.txt; then
-            hdiutil attach -readonly -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint "$APPMNT" "$APP_DMG" > /tmp/att_app.txt
-          fi
-        fi
-        cat /tmp/att_app.txt
-        echo "OS at $OSMNT"; ls "$OSMNT" | head
-        echo "SystemOS at $SYSMNT"; ls "$SYSMNT" | head
-        echo "AppOS at $APPMNT"; ls -la "$APPMNT"
-        rm -f /tmp/root.dmg
-        hdiutil create -size 10g -volname houjiRoot -fs APFS -type SPARSE /tmp/root.sparseimage
-        hdiutil attach -nobrowse -owners on /tmp/root.sparseimage | tee /tmp/att_root.txt
-        ROOTMNT=$(awk 'NF>=3 {print $NF}' /tmp/att_root.txt | tail -1)
-        echo "merged at $ROOTMNT"; df -h "$ROOTMNT"
-        if ! sudo ditto "$OSMNT/" "$ROOTMNT/"; then
-          echo "ditto failed, falling back to rsync"
-          sudo rsync -aH --numeric-ids --exclude '.file' "$OSMNT/" "$ROOTMNT/"
-        fi
-        # Merge the whole SystemOS volume: services on this platform fail when
-        # their frameworks or daemons are missing from the merged root.
-        sudo rsync -aH --numeric-ids "$SYSMNT/" "$ROOTMNT/" || true
-        # Merge Cryptex1,AppOS directly into a real /System/Cryptexes/App directory on md0 (MNT_ROOTFS)
-        # so Safari helper daemons satisfy Apple unmodified AMFI on-system-volume launch constraints.
-        sudo ls -ld "$ROOTMNT/System/Cryptexes" "$ROOTMNT/System/Cryptexes/App" || true
-        if sudo test -L "$ROOTMNT/System/Cryptexes/App"; then
-          sudo rm -f "$ROOTMNT/System/Cryptexes/App"
-        fi
-        sudo mkdir -p "$ROOTMNT/System/Cryptexes/App"
-        if ! sudo ditto "$APPMNT/" "$ROOTMNT/System/Cryptexes/App/"; then
-          echo "AppOS ditto failed, falling back to rsync"
-          sudo rsync -aH --numeric-ids --exclude '.file' "$APPMNT/" "$ROOTMNT/System/Cryptexes/App/"
-        fi
-        if [ "$(sudo stat -f %u:%g "$ROOTMNT/System/Cryptexes/App/usr/libexec/com.apple.Safari.History")" != "0:0" ]; then
-          sudo chown -Rh 0:0 "$ROOTMNT/System/Cryptexes/App"
-        fi
-        for rel in \
-            System/Cryptexes/App/usr/libexec/com.apple.Safari.History \
-            System/Cryptexes/App/usr/libexec/webbookmarksd \
-            System/Cryptexes/App/System/Library/CoreServices/SafariSupport.bundle/SafariBookmarksSyncAgent; do
-          sudo test -x "$ROOTMNT/$rel"
-          owner=$(sudo stat -f %u:%g "$ROOTMNT/$rel")
-          echo "AppOS verified $rel owner=$owner"
-          test "$owner" = "0:0"
-        done
-        sudo find "$ROOTMNT/System/Cryptexes/App" -maxdepth 4 | head -n 60
-        # Preserve root27 startup-compatibility fixes so mediaserverd does not crash-loop
-        # in BWCoreImageFilterRenderer/PortraitFilters (which breaks Volume HUD, Control Center, and wake):
-        # 1) MediaToolbox SubServerConfiguration.plist: StartRecorderServer = False
-        # 2) Move /Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin -> HAL.disabled/
-        # 3) Move /System/Library/LaunchDaemons/com.apple.mobileactivationd.plist -> /private/var/db/houji-disabled-jobs/
-        sudo "$(command -v python3)" - "$ROOTMNT" <<'PY'
-        import os, plistlib, shutil, sys
-        from pathlib import Path
-        root = Path(sys.argv[1])
-        for sub in ("D22", "D221", "Default"):
-            pl_path = root / f"System/Library/Frameworks/MediaToolbox.framework/{sub}/SubServerConfiguration.plist"
-            assert pl_path.is_file(), f"Missing {pl_path}"
-            obj = plistlib.loads(pl_path.read_bytes())
-            obj["StartRecorderServer"] = False
-            data = plistlib.dumps(obj, fmt=plistlib.FMT_BINARY, sort_keys=False)
-            pl_path.write_bytes(data)
-            os.chown(pl_path, 0, 0)
-            os.chmod(pl_path, 0o644)
-            chk = plistlib.loads(pl_path.read_bytes())
-            assert chk.get("StartRecorderServer") is False, f"Verify failed: {pl_path}"
-            print(f"Updated {pl_path}: {chk}")
-        hal_src = root / "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin"
-        hal_dst_dir = root / "Library/Audio/Plug-Ins/HAL.disabled"
-        hal_dst = hal_dst_dir / "VirtualAudio.plugin"
-        assert hal_src.exists(), f"Missing {hal_src}"
-        hal_dst_dir.mkdir(parents=True, exist_ok=True)
-        os.chown(hal_dst_dir, 0, 0)
-        os.chmod(hal_dst_dir, 0o755)
-        shutil.move(str(hal_src), str(hal_dst))
-        assert not hal_src.exists() and hal_dst.exists(), "HAL move verify failed"
-        print(f"Moved {hal_src} -> {hal_dst}")
-        ma_src = root / "System/Library/LaunchDaemons/com.apple.mobileactivationd.plist"
-        ma_dst_dir = root / "private/var/db/houji-disabled-jobs"
-        ma_dst = ma_dst_dir / "com.apple.mobileactivationd.plist"
-        assert ma_src.is_file(), f"Missing {ma_src}"
-        ma_dst_dir.mkdir(parents=True, exist_ok=True)
-        os.chown(ma_dst_dir, 0, 0)
-        os.chmod(ma_dst_dir, 0o755)
-        shutil.move(str(ma_src), str(ma_dst))
-        os.chown(ma_dst, 0, 0)
-        os.chmod(ma_dst, 0o644)
-        assert not ma_src.exists() and ma_dst.is_file(), "mobileactivationd move verify failed"
-        print(f"Moved {ma_src} -> {ma_dst}")
-
-        # 4) Move all 32 verified 20H392 removable system apps from /private/var/staged_system_apps
-        #    into /Applications via atomic same-volume rename so mounting OwnerData on /private/var
-        #    does not hide them and lsd registers all 173 /Applications bundles on boot #1.
-        ver = plistlib.loads((root / "System/Library/CoreServices/SystemVersion.plist").read_bytes())
-        assert ver.get("ProductBuildVersion") == "20H392", f"Unexpected build {ver}"
-        STAGED_APPS = {
-            "AppleTV.app": "com.apple.tv",
-            "Books.app": "com.apple.iBooks",
-            "Bridge.app": "com.apple.Bridge",
-            "Calculator.app": "com.apple.calculator",
-            "Compass.app": "com.apple.compass",
-            "Contacts.app": "com.apple.MobileAddressBook",
-            "FaceTime.app": "com.apple.facetime",
-            "Files.app": "com.apple.DocumentsApp",
-            "FindMy.app": "com.apple.findmy",
-            "Fitness.app": "com.apple.Fitness",
-            "Freeform.app": "com.apple.freeform",
-            "Health.app": "com.apple.Health",
-            "Home.app": "com.apple.Home",
-            "Magnifier.app": "com.apple.Magnifier",
-            "Maps.app": "com.apple.Maps",
-            "Measure.app": "com.apple.measure",
-            "MobileCal.app": "com.apple.mobilecal",
-            "MobileMail.app": "com.apple.mobilemail",
-            "MobileNotes.app": "com.apple.mobilenotes",
-            "MobileStore.app": "com.apple.MobileStore",
-            "MobileTimer.app": "com.apple.mobiletimer",
-            "Music.app": "com.apple.Music",
-            "News.app": "com.apple.news",
-            "Passbook.app": "com.apple.Passbook",
-            "Podcasts.app": "com.apple.podcasts",
-            "Reminders.app": "com.apple.reminders",
-            "SequoiaTranslator.app": "com.apple.Translate",
-            "Shortcuts.app": "com.apple.shortcuts",
-            "Stocks.app": "com.apple.stocks",
-            "Tips.app": "com.apple.tips",
-            "VoiceMemos.app": "com.apple.VoiceMemos",
-            "Weather.app": "com.apple.weather",
-        }
-        staged_dir = root / "private/var/staged_system_apps"
-        apps_dir = root / "Applications"
-        sigs_dir = root / "System/Library/AppSignatures"
-        assert staged_dir.is_dir() and apps_dir.is_dir() and sigs_dir.is_dir()
-        assert staged_dir.stat().st_dev == apps_dir.stat().st_dev, "Not same filesystem"
-        moved_apps = []
-        for name, expected_id in sorted(STAGED_APPS.items()):
-            src_app = staged_dir / name
-            dst_app = apps_dir / name
-            assert src_app.is_dir() and not src_app.is_symlink(), f"Missing staged app {name}"
-            assert not dst_app.exists(), f"Destination already exists: {dst_app}"
-            info = plistlib.loads((src_app / "Info.plist").read_bytes())
-            assert info.get("CFBundleIdentifier") == expected_id, f"ID mismatch {name}: {info.get('CFBundleIdentifier')}"
-            exe = info.get("CFBundleExecutable", "")
-            assert exe and "/" not in exe and (src_app / exe).is_file(), f"Missing executable {name}/{exe}"
-            assert (sigs_dir / expected_id).is_file(), f"Missing AppSignature {expected_id}"
-            st_before = src_app.lstat()
-            src_app.rename(dst_app)
-            st_after = dst_app.lstat()
-            assert st_after.st_ino == st_before.st_ino and st_after.st_uid == st_before.st_uid and st_after.st_gid == st_before.st_gid, (
-                f"Inode/owner changed for {name}: before={st_before} after={st_after}"
-            )
-            moved_apps.append(name)
-        rem = list(staged_dir.iterdir())
-        assert len(moved_apps) == 32 and len(rem) == 0, f"Moved={len(moved_apps)} remaining={rem}"
-        total_apps = sum(1 for p in apps_dir.iterdir() if p.name.endswith(".app"))
-        print(f"Moved {len(moved_apps)} verified staged system apps -> /Applications (total .app bundles: {total_apps})")
-        assert total_apps >= 173, f"Unexpected /Applications count: {total_apps}"
-        PY
-        df -h "$ROOTMNT"
-        if [ -f "$OSMNT/usr/lib/dyld" ]; then sudo cp -p "$OSMNT/usr/lib/dyld" "$ROOTMNT/usr/lib/dyld"; fi
-        echo "service inventory"
-        for rel in sbin/launchd usr/lib/dyld \
-            System/Library/CoreServices/SpringBoard.app/SpringBoard \
-            System/Library/Frameworks/UIKit.framework/UIKit \
-            System/Library/PrivateFrameworks/FrontBoard.framework/FrontBoard \
-            System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices \
-            System/Library/PrivateFrameworks/RunningBoardServices.framework/RunningBoardServices \
-            System/Library/LaunchDaemons/com.apple.backboardd.plist \
-            System/Library/LaunchDaemons/com.apple.SpringBoard.plist; do
-          if sudo test -e "$ROOTMNT/$rel"; then echo "ok $rel"; else echo "MISSING $rel"; fi
-        done
-        sudo test -x "$ROOTMNT/System/Library/CoreServices/SpringBoard.app/SpringBoard"
-        sudo test -f "$ROOTMNT/usr/lib/dyld"
-        echo "launch daemons: $(sudo ls "$ROOTMNT/System/Library/LaunchDaemons" | wc -l)"
-        # launchd refuses any plist whose owner is not root:wheel (error 122), so the
-        # writable image must carry real ownership and not the anonymous owner 99.
-        sudo ls -ln "$ROOTMNT/System/Library/LaunchDaemons/com.apple.SpringBoard.plist"
-        sudo ls -ldn "$ROOTMNT/System/Library/LaunchDaemons"
-        test "$(sudo stat -f %u:%g "$ROOTMNT/System/Library/LaunchDaemons/com.apple.SpringBoard.plist")" = "0:0"
-        test "$(sudo stat -f %u:%g "$ROOTMNT/System/Library/LaunchDaemons")" = "0:0"
-        echo "launch agents: $(sudo ls "$ROOTMNT/System/Library/LaunchAgents" | wc -l)"
-        echo "private frameworks: $(sudo ls "$ROOTMNT/System/Library/PrivateFrameworks" | wc -l)"
-        df -h / "$RUNNER_TEMP"
-        sync
-        hdiutil detach "$ROOTMNT"
-        hdiutil detach "$OSMNT" || true
-        hdiutil detach "$SYSMNT" || true
-        hdiutil detach "$APPMNT" || true
-        # Read the APFS partition straight off the attached image: converting the
-        # sparse image first wrote two extra 10 GiB copies that this runner cannot hold.
-        hdiutil attach -readonly -nobrowse /tmp/root.sparseimage | tee /tmp/att_root2.txt
-        APFS_DEV=$(grep Apple_APFS /tmp/att_root2.txt | awk '{print $1}' | head -1)
-        echo "apfs partition $APFS_DEV"
-        test -n "$APFS_DEV"
-        sudo dd if="$(echo "$APFS_DEV" | sed 's#/dev/disk#/dev/rdisk#')" \
-          of="$RUNNER_TEMP/merged-root.raw" bs=8m status=progress
-        hdiutil detach "$(echo "$APFS_DEV" | sed 's/s[0-9]*$//')" || true
-        rm -f /tmp/root.sparseimage
-        python3 - "$RUNNER_TEMP/merged-root.raw" <<'PY'
-        import pathlib
-        import struct
-        import sys
-        p = pathlib.Path(sys.argv[1])
-        with p.open("rb") as f:
-            head = f.read(64)
-        assert head[32:36] == b"NXSB", head[:64]
-        block, count = struct.unpack_from("<IQ", head, 36)
-        total = block * count
-        print("container", total, "file", p.stat().st_size)
-        assert total <= p.stat().st_size
-        assert total <= 10527662080, f"merged-root {total} exceeds live win[0] OS window 10527662080"
-        if total < p.stat().st_size:
-            with p.open("r+b") as f:
-                f.truncate(total)
-        PY
-        df -h / "$RUNNER_TEMP"
-        sync
-        shasum -a 256 "$RUNNER_TEMP/merged-root.raw"
-        rm -f "$RUNNER_TEMP"/part-*
-        split -b 1900m -d "$RUNNER_TEMP/merged-root.raw" "$RUNNER_TEMP/part-"
-        ls -la "$RUNNER_TEMP"/part-*
-    - name: Publish raw parts to a release
-      if: success()
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        set -e
-        TAG="merged-root-${{ github.run_number }}"
-        gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-          --title "merged root ${{ github.run_number }}" \
-          --notes "merged root raw volume, split into <2 GiB parts" || true
-        gh release upload "$TAG" "$RUNNER_TEMP"/part-* --repo "$GITHUB_REPOSITORY" --clobber
-        python3 scripts/merged-root-report.py "$RUNNER_TEMP/merged-root.raw" \
-          "$RUNNER_TEMP/merged-root.report.json" "$TAG"
-        git config --global user.email "unixnu@local"
-        git config --global user.name "UniXNU"
-        git clone -q --depth 1 -b ci-diagnostics \
-          "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" /tmp/cidiag || exit 0
-        mkdir -p /tmp/cidiag/merged-root
-        cp "$RUNNER_TEMP/merged-root.report.json" /tmp/cidiag/merged-root/report.json
-        cd /tmp/cidiag
-        git add -f merged-root
-        git commit -q -m "merged root report ${{ github.run_number }}" || exit 0
-        git push -f origin ci-diagnostics || exit 0
-    - name: Publish merge logs
+      run: "set -eux\nexec > >(tee /tmp/merge_step.log) 2>&1\nOS_DMG=$(sed -n 1p \"$RUNNER_TEMP/dmgs.txt\")\nSYS_DMG=$(sed -n 2p \"$RUNNER_TEMP/dmgs.txt\")\nAPP_DMG=$(sed -n 3p \"$RUNNER_TEMP/dmgs.txt\")\nhdiutil attach -readonly -nobrowse \"$OS_DMG\" | tee /tmp/att_os.txt\nOSMNT=$(awk 'NF>=3 {print $NF}' /tmp/att_os.txt | tail -1)\nhdiutil attach -readonly -nobrowse \"$SYS_DMG\" | tee /tmp/att_sys.txt\nSYSMNT=$(awk 'NF>=3 {print $NF}' /tmp/att_sys.txt | tail -1)\nAPPMNT=/tmp/app_os_mnt\nrm -rf \"$APPMNT\"; mkdir -p \"$APPMNT\"\nif ! hdiutil attach -readonly -nobrowse -owners on -mountpoint \"$APPMNT\" \"$APP_DMG\" > /tmp/att_app.txt; then\n  if ! hdiutil attach -readonly -nobrowse -owners on -imagekey diskimage-class=CRawDiskImage -mountpoint \"$APPMNT\" \"$APP_DMG\" > /tmp/att_app.txt; then\n    hdiutil attach -readonly -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint \"$APPMNT\" \"$APP_DMG\" > /tmp/att_app.txt\n  fi\nfi\ncat /tmp/att_app.txt\necho \"OS at $OSMNT\"; ls \"$OSMNT\" | head\necho \"SystemOS at $SYSMNT\"; ls \"$SYSMNT\" | head\necho \"AppOS at $APPMNT\"; ls -la \"$APPMNT\"\nrm -f /tmp/root.dmg\nhdiutil create -size 10g -volname houjiRoot -fs APFS -type SPARSE /tmp/root.sparseimage\nhdiutil attach -nobrowse -owners on /tmp/root.sparseimage | tee /tmp/att_root.txt\nROOTMNT=$(awk 'NF>=3 {print $NF}' /tmp/att_root.txt | tail -1)\necho \"merged at $ROOTMNT\"; df -h \"$ROOTMNT\"\nif ! sudo ditto \"$OSMNT/\" \"$ROOTMNT/\"; then\n  echo \"ditto failed, falling back to rsync\"\n  sudo rsync -aH --numeric-ids --exclude '.file' \"$OSMNT/\" \"$ROOTMNT/\"\nfi\n# Merge the whole SystemOS volume: services on this platform fail when\n# their frameworks or daemons are missing from the merged root.\nsudo rsync -aH --numeric-ids \"$SYSMNT/\" \"$ROOTMNT/\" || true\n# Merge Cryptex1,AppOS directly into a real /System/Cryptexes/App directory on md0 (MNT_ROOTFS)\n# so Safari helper daemons satisfy Apple unmodified AMFI on-system-volume launch constraints.\nsudo ls -ld \"$ROOTMNT/System/Cryptexes\" \"$ROOTMNT/System/Cryptexes/App\" || true\nif sudo test -L \"$ROOTMNT/System/Cryptexes/App\"; then\n  sudo rm -f \"$ROOTMNT/System/Cryptexes/App\"\nfi\nsudo mkdir -p \"$ROOTMNT/System/Cryptexes/App\"\nif ! sudo ditto \"$APPMNT/\" \"$ROOTMNT/System/Cryptexes/App/\"; then\n  echo \"AppOS ditto failed, falling back to rsync\"\n  sudo rsync -aH --numeric-ids --exclude '.file' \"$APPMNT/\" \"$ROOTMNT/System/Cryptexes/App/\"\nfi\nif [ \"$(sudo stat -f %u:%g \"$ROOTMNT/System/Cryptexes/App/usr/libexec/com.apple.Safari.History\")\" != \"0:0\" ]; then\n  sudo chown -Rh 0:0 \"$ROOTMNT/System/Cryptexes/App\"\nfi\nfor rel in \\\n    System/Cryptexes/App/usr/libexec/com.apple.Safari.History \\\n    System/Cryptexes/App/usr/libexec/webbookmarksd \\\n    System/Cryptexes/App/System/Library/CoreServices/SafariSupport.bundle/SafariBookmarksSyncAgent; do\n  sudo test -x \"$ROOTMNT/$rel\"\n  owner=$(sudo stat -f %u:%g \"$ROOTMNT/$rel\")\n  echo \"AppOS verified $rel owner=$owner\"\n  test \"$owner\" = \"0:0\"\ndone\nsudo find \"$ROOTMNT/System/Cryptexes/App\" -maxdepth 4 | head -n 60\n# Preserve root27 startup-compatibility fixes so mediaserverd does not crash-loop\n# in BWCoreImageFilterRenderer/PortraitFilters (which breaks Volume HUD, Control Center, and wake):\n# 1) MediaToolbox SubServerConfiguration.plist: StartRecorderServer = False\n# 2) Move /Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin -> HAL.disabled/\n# 3) Move /System/Library/LaunchDaemons/com.apple.mobileactivationd.plist -> /private/var/db/houji-disabled-jobs/\nsudo \"$(command -v python3)\" - \"$ROOTMNT\" <<'PY'\nimport os, plistlib, shutil, sys\nfrom pathlib import Path\nroot = Path(sys.argv[1])\nfor sub in (\"D22\", \"D221\", \"Default\"):\n    pl_path = root / f\"System/Library/Frameworks/MediaToolbox.framework/{sub}/SubServerConfiguration.plist\"\n    assert pl_path.is_file(), f\"Missing {pl_path}\"\n    obj = plistlib.loads(pl_path.read_bytes())\n    obj[\"StartRecorderServer\"] = False\n    data = plistlib.dumps(obj, fmt=plistlib.FMT_BINARY, sort_keys=False)\n    pl_path.write_bytes(data)\n\
+        \    os.chown(pl_path, 0, 0)\n    os.chmod(pl_path, 0o644)\n    chk = plistlib.loads(pl_path.read_bytes())\n    assert chk.get(\"StartRecorderServer\") is False, f\"Verify failed: {pl_path}\"\n    print(f\"Updated {pl_path}: {chk}\")\nhal_src = root / \"Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin\"\nhal_dst_dir = root / \"Library/Audio/Plug-Ins/HAL.disabled\"\nhal_dst = hal_dst_dir / \"VirtualAudio.plugin\"\nassert hal_src.exists(), f\"Missing {hal_src}\"\nhal_dst_dir.mkdir(parents=True, exist_ok=True)\nos.chown(hal_dst_dir, 0, 0)\nos.chmod(hal_dst_dir, 0o755)\nshutil.move(str(hal_src), str(hal_dst))\nassert not hal_src.exists() and hal_dst.exists(), \"HAL move verify failed\"\nprint(f\"Moved {hal_src} -> {hal_dst}\")\nma_src = root / \"System/Library/LaunchDaemons/com.apple.mobileactivationd.plist\"\nma_dst_dir = root / \"private/var/db/houji-disabled-jobs\"\nma_dst = ma_dst_dir / \"com.apple.mobileactivationd.plist\"\nassert ma_src.is_file(), f\"Missing {ma_src}\"\nma_dst_dir.mkdir(parents=True, exist_ok=True)\nos.chown(ma_dst_dir, 0, 0)\nos.chmod(ma_dst_dir, 0o755)\nshutil.move(str(ma_src), str(ma_dst))\nos.chown(ma_dst, 0, 0)\nos.chmod(ma_dst, 0o644)\nassert not ma_src.exists() and ma_dst.is_file(), \"mobileactivationd move verify failed\"\nprint(f\"Moved {ma_src} -> {ma_dst}\")\n\n# 4) Move all 32 verified 20H392 removable system apps from /private/var/staged_system_apps\n#    into /Applications via atomic same-volume rename so mounting OwnerData on /private/var\n#    does not hide them and lsd registers all 173 /Applications bundles on boot #1.\nver = plistlib.loads((root / \"System/Library/CoreServices/SystemVersion.plist\").read_bytes())\nassert ver.get(\"ProductBuildVersion\") == \"20H392\", f\"Unexpected build {ver}\"\nSTAGED_APPS = {\n    \"AppleTV.app\": \"com.apple.tv\",\n    \"Books.app\": \"com.apple.iBooks\",\n    \"Bridge.app\": \"com.apple.Bridge\",\n    \"Calculator.app\": \"com.apple.calculator\",\n    \"Compass.app\": \"com.apple.compass\",\n    \"Contacts.app\": \"com.apple.MobileAddressBook\",\n    \"FaceTime.app\": \"com.apple.facetime\",\n    \"Files.app\": \"com.apple.DocumentsApp\",\n    \"FindMy.app\": \"com.apple.findmy\",\n    \"Fitness.app\": \"com.apple.Fitness\",\n    \"Freeform.app\": \"com.apple.freeform\",\n    \"Health.app\": \"com.apple.Health\",\n    \"Home.app\": \"com.apple.Home\",\n    \"Magnifier.app\": \"com.apple.Magnifier\",\n    \"Maps.app\": \"com.apple.Maps\",\n    \"Measure.app\": \"com.apple.measure\",\n    \"MobileCal.app\": \"com.apple.mobilecal\",\n    \"MobileMail.app\": \"com.apple.mobilemail\",\n    \"MobileNotes.app\": \"com.apple.mobilenotes\",\n    \"MobileStore.app\": \"com.apple.MobileStore\",\n    \"MobileTimer.app\": \"com.apple.mobiletimer\",\n    \"Music.app\": \"com.apple.Music\",\n    \"News.app\": \"com.apple.news\",\n    \"Passbook.app\": \"com.apple.Passbook\",\n    \"Podcasts.app\": \"com.apple.podcasts\",\n    \"Reminders.app\": \"com.apple.reminders\",\n    \"SequoiaTranslator.app\": \"com.apple.Translate\",\n    \"Shortcuts.app\": \"com.apple.shortcuts\",\n    \"Stocks.app\": \"com.apple.stocks\",\n    \"Tips.app\": \"com.apple.tips\",\n    \"VoiceMemos.app\": \"com.apple.VoiceMemos\",\n    \"Weather.app\": \"com.apple.weather\",\n}\nstaged_dir = root / \"private/var/staged_system_apps\"\napps_dir = root / \"Applications\"\nsigs_dir = root / \"System/Library/AppSignatures\"\nassert staged_dir.is_dir() and apps_dir.is_dir() and sigs_dir.is_dir()\nassert staged_dir.stat().st_dev == apps_dir.stat().st_dev, \"Not same filesystem\"\nmoved_apps = []\nfor name, expected_id in sorted(STAGED_APPS.items()):\n    src_app = staged_dir / name\n    dst_app = apps_dir / name\n    assert src_app.is_dir() and not src_app.is_symlink(), f\"Missing staged app {name}\"\n    assert not dst_app.exists(), f\"Destination already exists: {dst_app}\"\n    info = plistlib.loads((src_app / \"Info.plist\").read_bytes())\n    assert info.get(\"CFBundleIdentifier\") == expected_id, f\"ID mismatch {name}: {info.get('CFBundleIdentifier')}\"\n    exe = info.get(\"CFBundleExecutable\"\
+        , \"\")\n    assert exe and \"/\" not in exe and (src_app / exe).is_file(), f\"Missing executable {name}/{exe}\"\n    assert (sigs_dir / expected_id).is_file(), f\"Missing AppSignature {expected_id}\"\n    st_before = src_app.lstat()\n    src_app.rename(dst_app)\n    st_after = dst_app.lstat()\n    assert st_after.st_ino == st_before.st_ino and st_after.st_uid == st_before.st_uid and st_after.st_gid == st_before.st_gid, (\n        f\"Inode/owner changed for {name}: before={st_before} after={st_after}\"\n    )\n    moved_apps.append(name)\nrem = list(staged_dir.iterdir())\nassert len(moved_apps) == 32 and len(rem) == 0, f\"Moved={len(moved_apps)} remaining={rem}\"\ntotal_apps = sum(1 for p in apps_dir.iterdir() if p.name.endswith(\".app\"))\nprint(f\"Moved {len(moved_apps)} verified staged system apps -> /Applications (total .app bundles: {total_apps})\")\nassert total_apps >= 173, f\"Unexpected /Applications count: {total_apps}\"\nPY\ndf -h \"$ROOTMNT\"\nif [ -f \"$OSMNT/usr/lib/dyld\" ]; then sudo cp -p \"$OSMNT/usr/lib/dyld\" \"$ROOTMNT/usr/lib/dyld\"; fi\necho \"service inventory\"\nfor rel in sbin/launchd usr/lib/dyld \\\n    System/Library/CoreServices/SpringBoard.app/SpringBoard \\\n    System/Library/Frameworks/UIKit.framework/UIKit \\\n    System/Library/PrivateFrameworks/FrontBoard.framework/FrontBoard \\\n    System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices \\\n    System/Library/PrivateFrameworks/RunningBoardServices.framework/RunningBoardServices \\\n    System/Library/LaunchDaemons/com.apple.backboardd.plist \\\n    System/Library/LaunchDaemons/com.apple.SpringBoard.plist; do\n  if sudo test -e \"$ROOTMNT/$rel\"; then echo \"ok $rel\"; else echo \"MISSING $rel\"; fi\ndone\nsudo test -x \"$ROOTMNT/System/Library/CoreServices/SpringBoard.app/SpringBoard\"\nsudo test -f \"$ROOTMNT/usr/lib/dyld\"\necho \"launch daemons: $(sudo ls \"$ROOTMNT/System/Library/LaunchDaemons\" | wc -l)\"\n# launchd refuses any plist whose owner is not root:wheel (error 122), so the\n# writable image must carry real ownership and not the anonymous owner 99.\nsudo ls -ln \"$ROOTMNT/System/Library/LaunchDaemons/com.apple.SpringBoard.plist\"\nsudo ls -ldn \"$ROOTMNT/System/Library/LaunchDaemons\"\ntest \"$(sudo stat -f %u:%g \"$ROOTMNT/System/Library/LaunchDaemons/com.apple.SpringBoard.plist\")\" = \"0:0\"\ntest \"$(sudo stat -f %u:%g \"$ROOTMNT/System/Library/LaunchDaemons\")\" = \"0:0\"\necho \"launch agents: $(sudo ls \"$ROOTMNT/System/Library/LaunchAgents\" | wc -l)\"\necho \"private frameworks: $(sudo ls \"$ROOTMNT/System/Library/PrivateFrameworks\" | wc -l)\"\ndf -h / \"$RUNNER_TEMP\"\nsync\nhdiutil detach \"$ROOTMNT\"\nhdiutil detach \"$OSMNT\" || true\nhdiutil detach \"$SYSMNT\" || true\nhdiutil detach \"$APPMNT\" || true\n# Read the APFS partition straight off the attached image: converting the\n# sparse image first wrote two extra 10 GiB copies that this runner cannot hold.\nhdiutil attach -readonly -nobrowse /tmp/root.sparseimage | tee /tmp/att_root2.txt\nAPFS_DEV=$(grep Apple_APFS /tmp/att_root2.txt | awk '{print $1}' | head -1)\necho \"apfs partition $APFS_DEV\"\ntest -n \"$APFS_DEV\"\nsudo dd if=\"$(echo \"$APFS_DEV\" | sed 's#/dev/disk#/dev/rdisk#')\" \\\n  of=\"$RUNNER_TEMP/merged-root.raw\" bs=8m status=progress\nhdiutil detach \"$(echo \"$APFS_DEV\" | sed 's/s[0-9]*$//')\" || true\nrm -f /tmp/root.sparseimage\npython3 - \"$RUNNER_TEMP/merged-root.raw\" <<'PY'\nimport pathlib\nimport struct\nimport sys\np = pathlib.Path(sys.argv[1])\nwith p.open(\"rb\") as f:\n    head = f.read(64)\nassert head[32:36] == b\"NXSB\", head[:64]\nblock, count = struct.unpack_from(\"<IQ\", head, 36)\ntotal = block * count\nprint(\"container\", total, \"file\", p.stat().st_size)\nassert total <= p.stat().st_size\nassert total <= 10527662080, f\"merged-root {total} exceeds live win[0] OS window 10527662080\"\nif total < p.stat().st_size:\n    with p.open(\"r+b\") as f:\n        f.truncate(total)\nPY\ndf -h / \"$RUNNER_TEMP\"\nsync\nshasum -a 256 \"$RUNNER_TEMP/merged-root.raw\"\nrm -f \"$RUNNER_TEMP\"/part-*\n\
+        split -b 1900m -d \"$RUNNER_TEMP/merged-root.raw\" \"$RUNNER_TEMP/part-\"\nls -la \"$RUNNER_TEMP\"/part-*\n"
+    - name: Generate report and remove temporary Apple DMGs
       if: always()
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        set -x
-        TAG="merge-log-${{ github.run_number }}"
-        gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
-          --notes "merged root merge log" || true
-        for f in /tmp/att_os.txt /tmp/att_sys.txt /tmp/att_root.txt /tmp/att_root2.txt /tmp/merge_step.log; do
-          if [ -f "$f" ]; then gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber || true; fi
-        done
+      run: "set -euo pipefail\nif [ -f \"$RUNNER_TEMP/merged-root.raw\" ]; then\n  python3 scripts/merged-root-report.py \"$RUNNER_TEMP/merged-root.raw\" \\\n    \"$RUNNER_TEMP/merged-root.report.json\" \"run-${GITHUB_RUN_NUMBER}\"\n  rm -f \"$RUNNER_TEMP/merged-root.raw\"\nfi\nrm -rf \"$RUNNER_TEMP/system-source\"\n"
+    - name: Upload merged root artifact (ephemeral, non-public-release)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: houji-merged-root-${{ github.run_number }}
+        retention-days: 3
+        if-no-files-found: warn
+        path: '${{ runner.temp }}/part-*
+
+          ${{ runner.temp }}/merged-root.report.json
+
+          /tmp/att_os.txt
+
+          /tmp/att_sys.txt
+
+          /tmp/att_root.txt
+
+          /tmp/att_root2.txt
+
+          /tmp/merge_step.log
+
+          '
