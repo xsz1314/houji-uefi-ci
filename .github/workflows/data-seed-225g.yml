@@ -34,10 +34,10 @@ jobs:
         exec > >(tee /tmp/seed225g.log) 2>&1
         SRC="$RUNNER_TEMP/system-source"
         mkdir -p "$SRC/ipsw/20H392"
-        STAGE="$RUNNER_TEMP/fwstage"; rm -rf "$STAGE"; mkdir -p "$STAGE"
-        gh release download fw-cache-20H392 --repo "$GITHUB_REPOSITORY" --dir "$STAGE"
-        python3 scripts/merged-root-fwcache.py unpack "$STAGE" "$SRC"
-        rm -rf "$STAGE"
+        SRC="$RUNNER_TEMP/system-source"
+        python3 scripts/fetch-ipsw-members.py \
+          --url "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/1158E502-D76D-4226-AA06-ED5E30CD1111/iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw" \
+          --out-dir "$SRC/ipsw/20H392" --member "087-86698-044.dmg"
         DMG="$SRC/ipsw/20H392/087-86698-044.dmg"
         ls -la "$DMG"
         MNT="$RUNNER_TEMP/os-mount"
@@ -48,19 +48,15 @@ jobs:
           --os-mount "$MNT" --output "$OUT" --size-gib 225
         hdiutil detach "$MNT" || true
         ls -lh "$OUT"
-    - name: Publish 225 GiB sparse Data seed release
-      if: success()
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        set -eux
-        TAG="data-seed-225g-${{ github.run_number }}"
-        OUT="$RUNNER_TEMP/data-seed-225g"
-        gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-          --title "houji 225 GiB sparse Data seed #${{ github.run_number }}" \
-          --notes "Fresh 225 GiB (241.59 GB) APFS OwnerData sparse seed, fsck_apfs round-trip verified" || true
-        gh release upload "$TAG" "$OUT/owner-data-225g.hjsprs.gz" "$OUT/seed-225g.json" /tmp/seed225g.log \
-          --repo "$GITHUB_REPOSITORY" --clobber
+    - name: Upload the sparse Data seed as a short-lived artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: houji-data-seed-225g
+        if-no-files-found: error
+        retention-days: 1
+        path: |
+          ${{ runner.temp }}/data-seed-225g/owner-data-225g.hjsprs.gz
+          ${{ runner.temp }}/data-seed-225g/seed-225g.json
   root29-apps32-delta:
     if: ${{ (github.event_name == 'push' && !contains(toJSON(github.event.head_commit.modified), 'make-data-seed-225g.py')) || (github.event_name == 'workflow_dispatch' && inputs.mode == 'root29-delta') }}
     runs-on: macos-15
