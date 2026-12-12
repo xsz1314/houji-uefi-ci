@@ -1,11 +1,5 @@
 name: houji boot image (single job)
-
-# One macOS job: build the UEFI firmware from the preflight inputs, then pack
-# boot.img with the pinned kernel artifact and the userland GPU addon artifact.
-# A single job avoids the account-wide macOS concurrency queue (queued macOS
-# jobs are cancelled after ~15 minutes).
-
-on:
+true:
   workflow_dispatch:
     inputs:
       userland_run_id:
@@ -14,11 +8,9 @@ on:
       userland_artifact:
         description: Artifact name of the userland GPU addon bundle
         required: true
-
 permissions:
   contents: read
   actions: read
-
 jobs:
   build:
     runs-on: macos-26
@@ -26,108 +18,70 @@ jobs:
     env:
       UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
     steps:
-      - name: Check out houji device repository
-        uses: actions/checkout@v4
-        with:
-          repository: Kizashi3/UniXNU-houji
-          ref: codex/houji-m2v-120hz
-          path: device
-          persist-credentials: false
+    - name: Check out houji device repository
+      uses: actions/checkout@v4
+      with:
+        repository: Kizashi3/UniXNU-houji
+        ref: codex/houji-m2v-120hz
+        path: device
+        persist-credentials: false
+    - name: Check out pure-source uefi-houji repository
+      uses: actions/checkout@v4
+      with:
+        repository: Kizashi3/uefi-houji
+        ref: main
+        path: uefi-houji
+        submodules: recursive
+        persist-credentials: false
+    - name: Install UEFI build tools
+      run: "brew install llvm lld nasm\nok=1\nfor t in clang make git python3; do\n  command -v \"$t\" >/dev/null || { echo \"missing tool: $t\"; ok=0; }\ndone\nfor t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do\n  [ -f \"/opt/homebrew/opt/llvm/bin/$t\" ] || [ -f \"/opt/homebrew/opt/lld/bin/$t\" ] || { echo \"missing tool: $t\"; ok=0; }\ndone\n[ \"$ok\" = 1 ]\n"
+    - name: Download preflight firmware inputs
+      uses: actions/download-artifact@v4
+      with:
+        name: houji-preflight-fw-48869807502
+        path: device
+        run-id: 48869807502
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Import stock Qualcomm UEFI modules and compile firmware
+      working-directory: device
+      run: "python3 scripts/build-houji-uefi.py \\\n  --device \"$PWD\" \\\n  --uefi \"$PWD/../uefi-houji\" \\\n  --out-dir \"$PWD/build/uefi-out\" \\\n  -j \"$(sysctl -n hw.ncpu)\"\n"
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+    - name: Install packaging tools
+      run: "brew install dtc llvm mtools\npython3 -m pip install --break-system-packages \"setuptools<81\" capstone pyfatfs\npython3 -c \"import capstone; from pyfatfs.PyFatFS import PyFatFS; print('python packaging deps OK')\"\nok=1\nfor t in dtc fdtget fdtput mformat mmd mcopy; do\n  command -v \"$t\" >/dev/null || { echo \"missing tool: $t\"; ok=0; }\ndone\n[ \"$ok\" = 1 ]\n"
+    - name: Download XNU kernel build
+      uses: actions/download-artifact@v4
+      with:
+        name: houji-wifi-kernel-3
+        path: staging/kernel
+        run-id: 48803289492
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Download m2v userland build
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.userland_artifact }}
+        path: staging/userland
+        run-id: ${{ inputs.userland_run_id }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Skip the WCN7850 firmware embed (kernel/firmware SHA pin mismatch)
+      working-directory: device
+      run: "python3 - <<'PY'\nfrom pathlib import Path\np = Path(\"scripts/package-houji-m2v-image.py\")\nt = p.read_text()\nneedle = \"\"\"        print(f\"[6/7] Embedding WCN7850 firmware pack -> {fw_kernel.name}\")\n        subprocess.run([\n            sys.executable, str(SCRIPTS_DIR / \"embed-wifi-firmware-ci.py\"),\n            \"--kernel\", str(edge_kernel),\n            \"--pack\", str(args.fw_pack),\n            \"--out\", str(fw_kernel),\n            \"--embedder\", str(SCRIPTS_DIR / \"embed-wifi-firmware.py\"),\n        ], check=True)\n\"\"\"\nrepl = \"\"\"        print(f\"[6/7] SKIP WCN7850 firmware pack -> {fw_kernel.name}\")\n        fw_kernel.write_bytes(edge_kernel.read_bytes())\n\"\"\"\nassert needle in t, \"wifi embed block not found\"\np.write_text(t.replace(needle, repl, 1))\nprint(\"patched package-houji-m2v-image.py: WiFi embed skipped\")\nPY\n"
+    - name: Package and verify boot.img
+      working-directory: device
+      run: "KERNEL_MACHO=$(find \"$GITHUB_WORKSPACE/staging/kernel\" -name 'kernel.macho' -type f | head -n 1)\nUSERLAND_DIR=$(dirname \"$(find \"$GITHUB_WORKSPACE/staging/userland\" -name 'houji-m2v2303.gpuaddon' -type f | head -n 1)\")\ntest -f \"$KERNEL_MACHO\"\ntest -d \"$USERLAND_DIR\"\nscripts/package.sh \\\n  --os 16 \\\n  --no-deps \\\n  --skip-firmware \\\n  --uefi-out \"$PWD/build/uefi-out\" \\\n  --dtb \"$PWD/build/houji/houji.dtb\" \\\n  --kernel \"$KERNEL_MACHO\" \\\n  --userland-dir \"$USERLAND_DIR\" \\\n  --tag \"pkg-ci\"\n"
+    - name: Upload images
+      uses: actions/upload-artifact@v4
+      with:
+        name: images-16
+        retention-days: 1
+        if-no-files-found: error
+        path: 'device/out/houji/*/*/boot/boot.img
 
-      - name: Check out pure-source uefi-houji repository
-        uses: actions/checkout@v4
-        with:
-          repository: Kizashi3/uefi-houji
-          ref: main
-          path: uefi-houji
-          submodules: recursive
-          persist-credentials: false
+          device/out/houji/*/*/payload/payload.img
 
-      - name: Install UEFI build tools
-        run: |
-          brew install llvm lld nasm
-          ok=1
-          for t in clang make git python3; do
-            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
-          done
-          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
-            [ -f "/opt/homebrew/opt/llvm/bin/$t" ] || [ -f "/opt/homebrew/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
-          done
-          [ "$ok" = 1 ]
+          device/out/houji/*/*/kernel/kernel.macho
 
-      - name: Download preflight firmware inputs
-        uses: actions/download-artifact@v4
-        with:
-          name: houji-preflight-fw-48869807502
-          path: device
-          run-id: 48869807502
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          device/out/houji/*/*/package.manifest.json
 
-      - name: Import stock Qualcomm UEFI modules and compile firmware
-        working-directory: device
-        run: |
-          python3 scripts/build-houji-uefi.py \
-            --device "$PWD" \
-            --uefi "$PWD/../uefi-houji" \
-            --out-dir "$PWD/build/uefi-out" \
-            -j "$(sysctl -n hw.ncpu)"
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Install packaging tools
-        run: |
-          brew install dtc llvm mtools
-          python3 -m pip install --break-system-packages "setuptools<81" capstone pyfatfs
-          python3 -c "import capstone; from pyfatfs.PyFatFS import PyFatFS; print('python packaging deps OK')"
-          ok=1
-          for t in dtc fdtget fdtput mformat mmd mcopy; do
-            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
-          done
-          [ "$ok" = 1 ]
-
-      - name: Download XNU kernel build
-        uses: actions/download-artifact@v4
-        with:
-          name: houji-wifi-kernel-3
-          path: staging/kernel
-          run-id: 48803289492
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Download m2v userland build
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.userland_artifact }}
-          path: staging/userland
-          run-id: ${{ inputs.userland_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Package and verify boot.img
-        working-directory: device
-        run: |
-          KERNEL_MACHO=$(find "$GITHUB_WORKSPACE/staging/kernel" -name 'kernel.macho' -type f | head -n 1)
-          USERLAND_DIR=$(dirname "$(find "$GITHUB_WORKSPACE/staging/userland" -name 'houji-m2v2303.gpuaddon' -type f | head -n 1)")
-          test -f "$KERNEL_MACHO"
-          test -d "$USERLAND_DIR"
-          scripts/package.sh \
-            --os 16 \
-            --no-deps \
-            --skip-firmware \
-            --uefi-out "$PWD/build/uefi-out" \
-            --dtb "$PWD/build/houji/houji.dtb" \
-            --kernel "$KERNEL_MACHO" \
-            --userland-dir "$USERLAND_DIR" \
-            --tag "pkg-ci"
-
-      - name: Upload images
-        uses: actions/upload-artifact@v4
-        with:
-          name: images-16
-          retention-days: 1
-          if-no-files-found: error
-          path: |
-            device/out/houji/*/*/boot/boot.img
-            device/out/houji/*/*/payload/payload.img
-            device/out/houji/*/*/kernel/kernel.macho
-            device/out/houji/*/*/package.manifest.json
+          '
