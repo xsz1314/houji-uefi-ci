@@ -25,6 +25,11 @@ jobs:
         ref: codex/houji-m2v-120hz
         path: device
         persist-credentials: false
+    - name: Check out the CI repository (302 stock UEFI image)
+      uses: actions/checkout@v4
+      with:
+        path: ci
+        persist-credentials: false
     - name: Check out pure-source uefi-houji repository
       uses: actions/checkout@v4
       with:
@@ -33,8 +38,6 @@ jobs:
         path: uefi-houji
         submodules: recursive
         persist-credentials: false
-    - name: Drop the stock ULogDxe driver (DAL ASSERT dead-loops BDS)
-      run: "python3 - <<'PY'\nfrom pathlib import Path\np = Path(\"uefi-houji/Platforms/Xiaomi/houjiPkg/Include/DXE.inc\")\nt = p.read_text()\nout = []\nfor line in t.splitlines():\n    if \"QcomPkg/Drivers/ULogDxe/ULogDxe.inf\" in line:\n        out.append(\"# \" + line + \"  # removed: DAL ASSERT dead-loop\")\n    else:\n        out.append(line)\np.write_text(\"\\n\".join(out) + \"\\n\")\nprint(\"ULogDxe removed from DXE.inc\")\nPY\n"
     - name: Install UEFI build tools
       run: "brew install llvm lld nasm\nok=1\nfor t in clang make git python3; do\n  command -v \"$t\" >/dev/null || { echo \"missing tool: $t\"; ok=0; }\ndone\nfor t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do\n  [ -f \"/opt/homebrew/opt/llvm/bin/$t\" ] || [ -f \"/opt/homebrew/opt/lld/bin/$t\" ] || { echo \"missing tool: $t\"; ok=0; }\ndone\n[ \"$ok\" = 1 ]\n"
     - name: Download preflight firmware inputs
@@ -44,6 +47,16 @@ jobs:
         path: device
         run-id: 48869807502
         github-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Use the matching OS3.0.302.0 stock UEFI image
+      run: 'set -eux
+
+        ls -la ci/fw302/uefi.img
+
+        cp ci/fw302/uefi.img device/.cache/firmware/houji/porting-inputs/uefi.img
+
+        sha256sum device/.cache/firmware/houji/porting-inputs/uefi.img
+
+        '
     - name: Import stock Qualcomm UEFI modules and compile firmware
       working-directory: device
       run: "python3 scripts/build-houji-uefi.py \\\n  --device \"$PWD\" \\\n  --uefi \"$PWD/../uefi-houji\" \\\n  --out-dir \"$PWD/build/uefi-out\" \\\n  --target DEBUG \\\n  -j \"$(sysctl -n hw.ncpu)\"\n"
