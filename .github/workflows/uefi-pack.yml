@@ -1,5 +1,5 @@
 name: houji boot image (single job)
-true:
+on:
   workflow_dispatch:
     inputs:
       userland_run_id:
