@@ -33,6 +33,8 @@ jobs:
         path: uefi-houji
         submodules: recursive
         persist-credentials: false
+    - name: Drop the stock ULogDxe driver (DAL ASSERT dead-loops BDS)
+      run: "python3 - <<'PY'\nfrom pathlib import Path\np = Path(\"uefi-houji/Platforms/Xiaomi/houjiPkg/Include/DXE.inc\")\nt = p.read_text()\nout = []\nfor line in t.splitlines():\n    if \"QcomPkg/Drivers/ULogDxe/ULogDxe.inf\" in line:\n        out.append(\"# \" + line + \"  # removed: DAL ASSERT dead-loop\")\n    else:\n        out.append(line)\np.write_text(\"\\n\".join(out) + \"\\n\")\nprint(\"ULogDxe removed from DXE.inc\")\nPY\n"
     - name: Install UEFI build tools
       run: "brew install llvm lld nasm\nok=1\nfor t in clang make git python3; do\n  command -v \"$t\" >/dev/null || { echo \"missing tool: $t\"; ok=0; }\ndone\nfor t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do\n  [ -f \"/opt/homebrew/opt/llvm/bin/$t\" ] || [ -f \"/opt/homebrew/opt/lld/bin/$t\" ] || { echo \"missing tool: $t\"; ok=0; }\ndone\n[ \"$ok\" = 1 ]\n"
     - name: Download preflight firmware inputs
