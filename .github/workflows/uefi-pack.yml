@@ -46,7 +46,7 @@ jobs:
         github-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Import stock Qualcomm UEFI modules and compile firmware
       working-directory: device
-      run: "python3 scripts/build-houji-uefi.py \\\n  --device \"$PWD\" \\\n  --uefi \"$PWD/../uefi-houji\" \\\n  --out-dir \"$PWD/build/uefi-out\" \\\n  --target RELEASE \\\n  -j \"$(sysctl -n hw.ncpu)\"\n"
+      run: "python3 scripts/build-houji-uefi.py \\\n  --device \"$PWD\" \\\n  --uefi \"$PWD/../uefi-houji\" \\\n  --out-dir \"$PWD/build/uefi-out\" \\\n  --target DEBUG \\\n  -j \"$(sysctl -n hw.ncpu)\"\n"
     - uses: actions/setup-python@v5
       with:
         python-version: '3.13'
